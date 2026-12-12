@@ -11,7 +11,7 @@
 # No static Cron Trigger is needed anymore — DO alarms are event-driven and
 # cost nothing while idle. There is no per-minute scan and no idle CPU burn.
 
-name = "cf-mcp"
+name = "alive-mcp"
 main = "src/index.ts"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
@@ -34,9 +34,6 @@ new_sqlite_classes = ["TimerDurableObject"]
 # Runtime vars. Fill via `npx wrangler secret put ...` / `wrangler deploy --var`:
 #   EDGEONE_BASE_URL    e.g. https://alive.example.com  (scheme + host, no path)
 #   EDGEONE_AUTH_TOKEN  optional bearer token alive's /chat requires
-#   SOURCE_TOKEN        optional shared secret sent as `x-source-token` to alive's
-#                       /chat (S-1 DND source trust). Pair with alive's
-#                       ALIVE_SOURCE_TOKEN. Unset = no header (alive trusts body).
 #   MCP_AUTH_TOKEN      optional bearer token gating THIS worker's endpoints
 #                       (MCP POST + GET /__heartbeat + GET status). Unset = open.
 [vars]

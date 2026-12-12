@@ -65,7 +65,6 @@ npx wrangler kv namespace create SCHEDULE_KV   # 把返回的 id 填进 wrangler
 # 2. 设环境变量（EdgeOne 的地址、token 与安全密钥）
 npx wrangler secret put EDGEONE_BASE_URL        # 如 https://alive.example.com
 npx wrangler secret put EDGEONE_AUTH_TOKEN      # alive /chat 需要的 bearer token
-npx wrangler secret put SOURCE_TOKEN            # 共享密钥：POST /chat 时作为 x-source-token 头发给 alive（与 alive 的 ALIVE_SOURCE_TOKEN 配对，S-1）
 npx wrangler secret put MCP_AUTH_TOKEN          # 本 worker 自身端点的 bearer token（MCP POST + GET /__heartbeat + GET status，S-2）
 
 # 3. 本地调试
@@ -89,14 +88,13 @@ curl https://<cf-mcp>.workers.dev/__heartbeat -H 'authorization: Bearer <MCP_AUT
 | `TIMER_DO` | Durable Object binding（wrangler.toml 配，class `TimerDurableObject`） |
 | `EDGEONE_BASE_URL` | alive 的 EdgeOne 域名（scheme+host） |
 | `EDGEONE_AUTH_TOKEN` | alive `/chat` 的 bearer token（可选） |
-| `SOURCE_TOKEN` | **S-1** 共享密钥：POST alive `/chat` 时作为 `x-source-token` 头发送（仅当配置了）。与 alive 的 `ALIVE_SOURCE_TOKEN` 配对；未配置则不发送（alive 退回信任 body source，仅适合本地开发） |
 | `MCP_AUTH_TOKEN` | **S-2** 本 worker 的 bearer token：设置后所有端点（MCP POST、GET `/__heartbeat`、GET status）都要求 `Authorization: Bearer <token>`；alive 通过 `ALIVE_MCP_SERVERS` 的 `url#token` 语法携带。未设置则开放（本地开发） |
 | `HEARTBEAT_ENABLED` | 设为 `false` 则不显示 `heartbeat_set` 工具（alive 看不到）。默认空=启用 |
 
 ## 已知限制
 
 - **schedule/heartbeat 用 5 段基本 cron**：支持 `*`、数字、`*/n`、逗号、`-`（不含秒字段、无 `@daily` 等别名）。无法解析时 `timer_create`/`heartbeat_set` 直接报错。
-- **DND 已移到 alive 侧**：countdown/schedule/heartbeat 到点一律 POST `/chat`（统一 `[system: timer]` / `[system: heartbeat]` 消息），是否打扰由 alive 判断。**生产部署请配置 `SOURCE_TOKEN`（cf-mcp）与 `ALIVE_SOURCE_TOKEN`（alive）配对**，否则公网上任何人都能伪造 `source: heartbeat|timer` 触发 LLM 或绕过免打扰。
+- **DND 已移到 alive 侧**：countdown/schedule/heartbeat 到点一律 POST `/chat`（统一 `[system: timer]` / `[system: heartbeat]` 消息），是否打扰由 alive 判断。`source` 字段随 body 一起发送，alive 直接信任它（自用部署，未做额外防伪）。
 - **MCP 端点鉴权**：配置 `MCP_AUTH_TOKEN` 后，所有端点（MCP POST、GET `/__heartbeat`、GET status）都要求 `Authorization: Bearer <token>`；alive 侧用 `ALIVE_MCP_SERVERS=...url#token` 携带。**生产部署请配置它**，否则任何匿名访客都能白嫖你的 DO 并触发 alive LLM。
 - **stopwatch 只存 KV、不上 DO、不 POST /chat**：适合后台无压力地计秒。
 - **投递失败重试**：countdown/schedule/heartbeat 的 POST 失败会先以 60s 重试窗口重新武装（最多 3 次）；超过上限后 countdown/schedule 条目被删除、heartbeat 停止续期，连续失败计数在 GET status 的 `deliveryErrors` 字段可见。
@@ -113,6 +111,6 @@ src/
 ├── cron.ts     5 段基本 cron 解析（nextFire/cronPeriodMs）
 ├── timer-do.ts Durable Object：fetch 处理 arm/cancel/heartbeat_arm，alarm() 到点按 type 分发 POST /chat
 ├── types.ts    数据模型（TimerEntry/HeartbeatConfig）
-└── env.ts      Env 接口（含 TIMER_DO binding + SOURCE_TOKEN + MCP_AUTH_TOKEN + HEARTBEAT_ENABLED）
+└── env.ts      Env 接口（含 TIMER_DO binding + MCP_AUTH_TOKEN + HEARTBEAT_ENABLED）
 wrangler.toml   KV + DO bindings + migration + 环境变量（无 cron）
 ```

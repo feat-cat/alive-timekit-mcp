@@ -1,0 +1,51 @@
+[31m✘ [41;31m[[41;97mERROR[41;31m][0m [1mBuild failed with 1 error:[0m
+
+  [31m✘ [41;31m[[41;97mERROR[41;31m][0m [1mNo matching export in "src/dispatch.ts" for import "clearDeliveryError"[0m
+  
+      src/mcp.ts:25:27:
+  [37m      25 │ import { armHeartbeatOnce, [32mclearDeliveryError[37m } from './dispatch'
+           ╵                            [32m~~~~~~~~~~~~~~~~~~[0m
+  
+  
+
+
+[31m✘ [41;31m[[41;97mERROR[41;31m][0m [1mBuild failed with 1 error:[0m
+
+  [31m✘ [41;31m[[41;97mERROR[41;31m][0m [1mNo matching export in "src/dispatch.ts" for import "clearDeliveryError"[0m
+  
+      src/mcp.ts:25:27:
+  [37m      25 │ import { armHeartbeatOnce, [32mclearDeliveryError[37m } from './dispatch'
+           ╵                            [32m~~~~~~~~~~~~~~~~~~[0m
+  
+  
+
+
+[31m✘ [41;31m[[41;97mERROR[41;31m][0m [1mBuild failed with 1 error:[0m
+
+  [31m✘ [41;31m[[41;97mERROR[41;31m][0m [1mNo matching export in "src/dispatch.ts" for import "clearDeliveryError"[0m
+  
+      src/mcp.ts:25:27:
+  [37m      25 │ import { armHeartbeatOnce, [32mclearDeliveryError[37m } from './dispatch'
+           ╵                            [32m~~~~~~~~~~~~~~~~~~[0m
+  
+  
+
+
+[31m✘ [41;31m[[41;97mERROR[41;31m][0m [1mBuild failed with 1 error:[0m
+
+  [31m✘ [41;31m[[41;97mERROR[41;31m][0m [1mNo matching export in "src/dispatch.ts" for import "clearDeliveryError"[0m
+  
+      src/mcp.ts:25:27:
+  [37m      25 │ import { armHeartbeatOnce, [32mclearDeliveryError[37m } from './dispatch'
+           ╵                            [32m~~~~~~~~~~~~~~~~~~[0m
+  
+  
+
+
+[31m✘ [41;31m[[41;97mERROR[41;31m][0m [1mBuild failed with 1 error:[0m
+
+  [31m✘ [41;31m[[41;97mERROR[41;31m][0m [1mCould not resolve "D:\\Projects\\easyclaw\\cf-mcp\\.wrangler\\tmp\\bundle-QsbMOl\\middleware-loader.entry.ts"[0m
+  
+  
+
+

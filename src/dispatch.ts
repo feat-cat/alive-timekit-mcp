@@ -90,11 +90,6 @@ function edgeHeaders(env: Env): Record<string, string> {
   const headers: Record<string, string> = { 'content-type': 'application/json' }
   const token = env.EDGEONE_AUTH_TOKEN?.trim()
   if (token) headers.authorization = `Bearer ${token}`
-  // S-1 (DND source trust): alive only admits `source=timer|heartbeat` when the
-  // request carries the shared `x-source-token`. Sending it only when configured
-  // keeps dev/legacy behavior unchanged (no header = alive trusts the body).
-  const sourceToken = env.SOURCE_TOKEN?.trim()
-  if (sourceToken) headers['x-source-token'] = sourceToken
   return headers
 }
 
