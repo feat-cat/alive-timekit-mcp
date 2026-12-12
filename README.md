@@ -66,6 +66,7 @@ npx wrangler kv namespace create SCHEDULE_KV   # 把返回的 id 填进 wrangler
 npx wrangler secret put EDGEONE_BASE_URL        # 如 https://alive.example.com
 npx wrangler secret put EDGEONE_AUTH_TOKEN      # alive /chat 需要的 bearer token
 npx wrangler secret put MCP_AUTH_TOKEN          # 本 worker 自身端点的 bearer token（MCP POST + GET /__heartbeat + GET status，S-2）
+# 可选：EDGEONE_CONVERSATION_ID（默认 'eo-self'，见下表）
 
 # 3. 本地调试
 npm run dev
@@ -88,6 +89,7 @@ curl https://<cf-mcp>.workers.dev/__heartbeat -H 'authorization: Bearer <MCP_AUT
 | `TIMER_DO` | Durable Object binding（wrangler.toml 配，class `TimerDurableObject`） |
 | `EDGEONE_BASE_URL` | alive 的 EdgeOne 域名（scheme+host） |
 | `EDGEONE_AUTH_TOKEN` | alive `/chat` 的 bearer token（可选） |
+| `EDGEONE_CONVERSATION_ID` | 每个 `/chat` POST 携带的 `makers-conversation-id` header 值。**EdgeOne 平台层必检**（缺失返回 400），默认 `eo-self`（alive 的 SELF_ID）。仅当 alive 路由到别的 conversation 时覆盖 |
 | `MCP_AUTH_TOKEN` | **S-2** 本 worker 的 bearer token：设置后所有端点（MCP POST、GET `/__heartbeat`、GET status）都要求 `Authorization: Bearer <token>`；alive 通过 `ALIVE_MCP_SERVERS` 的 `url#token` 语法携带。未设置则开放（本地开发） |
 | `HEARTBEAT_ENABLED` | 设为 `false` 则不显示 `heartbeat_set` 工具（alive 看不到）。默认空=启用 |
 
@@ -98,6 +100,7 @@ curl https://<cf-mcp>.workers.dev/__heartbeat -H 'authorization: Bearer <MCP_AUT
 - **MCP 端点鉴权**：配置 `MCP_AUTH_TOKEN` 后，所有端点（MCP POST、GET `/__heartbeat`、GET status）都要求 `Authorization: Bearer <token>`；alive 侧用 `ALIVE_MCP_SERVERS=...url#token` 携带。**生产部署请配置它**，否则任何匿名访客都能白嫖你的 DO 并触发 alive LLM。
 - **stopwatch 只存 KV、不上 DO、不 POST /chat**：适合后台无压力地计秒。
 - **投递失败重试**：countdown/schedule/heartbeat 的 POST 失败会先以 60s 重试窗口重新武装（最多 3 次）；超过上限后 countdown/schedule 条目被删除、heartbeat 停止续期，连续失败计数在 GET status 的 `deliveryErrors` 字段可见。
+- **`makers-conversation-id` 必带**：每个 `/chat` POST 都带 `makers-conversation-id`（默认 `eo-self`，即 alive 的 SELF_ID）。EdgeOne 平台层缺这个 header 直接 400，所有到点投递都会失败——早期版本因此 countdown 永远到点不触发、重试 3 次后删除。用 `EDGEONE_CONVERSATION_ID` 可覆盖。
 - **部署前存量 KV 条目**：旧版 `timers:`/`alarms:`/`schedules:` 前缀下的记录不会被新的统一前缀读取，如需触发请用新工具重新创建。
 
 ## 目录

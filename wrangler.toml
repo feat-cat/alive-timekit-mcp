@@ -32,13 +32,19 @@ tag = "v1"
 new_sqlite_classes = ["TimerDurableObject"]
 
 # Runtime vars. Fill via `npx wrangler secret put ...` / `wrangler deploy --var`:
-#   EDGEONE_BASE_URL    e.g. https://alive.example.com  (scheme + host, no path)
-#   EDGEONE_AUTH_TOKEN  optional bearer token alive's /chat requires
-#   MCP_AUTH_TOKEN      optional bearer token gating THIS worker's endpoints
-#                       (MCP POST + GET /__heartbeat + GET status). Unset = open.
+#   EDGEONE_BASE_URL         e.g. https://alive.example.com  (scheme + host, no path)
+#   EDGEONE_AUTH_TOKEN       optional bearer token alive's /chat requires
+#   EDGEONE_CONVERSATION_ID  optional makers-conversation-id header value for
+#                            every /chat POST (default 'eo-self' = alive SELF_ID)
+#   MCP_AUTH_TOKEN           optional bearer token gating THIS worker's endpoints
+#                            (MCP POST + GET /__heartbeat + GET status). Unset = open.
 [vars]
 EDGEONE_BASE_URL = ""
 EDGEONE_AUTH_TOKEN = ""
+# Optional override for the makers-conversation-id header on every /chat POST
+# (default 'eo-self' when unset/empty — matches alive's SELF_ID).
+EDGEONE_CONVERSATION_ID = ""
 # Show/hide the `heartbeat_set` MCP tool. Set to "false" to hide it entirely
 # (alive won't see it in tools/list). Default empty = enabled.
 HEARTBEAT_ENABLED = ""
+MCP_AUTH_TOKEN

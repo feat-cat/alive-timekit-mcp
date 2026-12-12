@@ -86,8 +86,24 @@ function edgeBase(env: Env): string {
   return env.EDGEONE_BASE_URL?.trim() ?? ''
 }
 
+/**
+ * Conversation id sent on every /chat POST as `makers-conversation-id`.
+ * alive's own fixed conversation is SELF_ID = 'eo-self'; EdgeOne's platform
+ * layer validates the header (6-36 chars, 400 when missing), so this must
+ * ALWAYS be present. Override via EDGEONE_CONVERSATION_ID when alive is
+ * reached through a different routing scope.
+ */
+const DEFAULT_CONVERSATION_ID = 'eo-self'
+
 function edgeHeaders(env: Env): Record<string, string> {
-  const headers: Record<string, string> = { 'content-type': 'application/json' }
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    // EdgeOne platform layer: REQUIRED on every /chat request. Missing it is a
+    // 400 "Invalid makers-conversation-id: header is missing" — which made every
+    // countdown/schedule/heartbeat POST fail silently (postChat -> false ->
+    // retry x3 -> delete, no reminder ever reached the user).
+    'makers-conversation-id': env.EDGEONE_CONVERSATION_ID?.trim() || DEFAULT_CONVERSATION_ID,
+  }
   const token = env.EDGEONE_AUTH_TOKEN?.trim()
   if (token) headers.authorization = `Bearer ${token}`
   return headers
