@@ -1,5 +1,5 @@
 node_modules
 .wrangler
-.dev.varsdev.err
+.dev.vars
+dev.err
 dev.log
-

@@ -47,4 +47,4 @@ EDGEONE_CONVERSATION_ID = ""
 # Show/hide the `heartbeat_set` MCP tool. Set to "false" to hide it entirely
 # (alive won't see it in tools/list). Default empty = enabled.
 HEARTBEAT_ENABLED = ""
-MCP_AUTH_TOKEN
+MCP_AUTH_TOKEN = ""
