@@ -8,11 +8,11 @@
 
 | 能力 | 机制 |
 |---|---|
-| **countdown 倒计时** | MCP `timer_create(type=countdown)` 写到本服务 KV；对应一个 DO 实例，`setAlarm(dueAt)` 精确到毫秒触发，到点 POST alive 的 `/chat`（`[system: timer]` 消息）并删记录 |
-| **schedule 周期定时** | `timer_create(type=schedule)` 存 5 段 cron；到点 POST `/chat` 并按 cron 算下次触发、DO 续期 |
+| **countdown 倒计时** | MCP `timer_create(type=countdown)` 写到本服务 KV；对应一个 DO 实例，`setAlarm(dueAt)` 精确到毫秒触发，到点 POST alive 的 `/chat`（`[system: timer]` 消息 + `source: 'timer'`）并删记录 |
+| **schedule 周期定时** | `timer_create(type=schedule)` 存 5 段 cron；到点 POST `/chat`（`source: 'timer'`）并按 cron 算下次触发、DO 续期 |
 | **stopwatch 秒表** | 纯 KV 正着计秒（startAt+accumulatedMs+state），不上 DO、不 POST `/chat`，只接受 note |
-| **heartbeat 心跳** | 固定 DO 实例（`idFromName("heartbeat")`）到点 POST alive 的 `/chat`（`[system: heartbeat]` 消息），按 `heartbeat_set` 的 cron 续期 |
-| **免打扰 / DND** | 已移到 alive 侧（本服务不再判断）；countdown/schedule/heartbeat 到点一律 POST `/chat`，是否打扰由 alive 判断 |
+| **heartbeat 心跳** | 固定 DO 实例（`idFromName("heartbeat")`）到点 POST alive 的 `/chat`（`[system: heartbeat]` 消息 + `source: 'heartbeat'`），按 `heartbeat_set` 的 cron 续期 |
+| **免打扰 / DND** | 已移到 alive 侧（本服务不再判断）；countdown/schedule/heartbeat 到点一律 POST `/chat`，请求体带 `source` 字段（`'timer'` / `'heartbeat'`），是否打扰由 alive 判断 |
 
 ## 架构
 

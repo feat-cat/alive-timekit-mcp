@@ -6,18 +6,21 @@
  * a per-minute cron — there is no cron trigger anymore.
  *
  * Behavior:
- *   - countdown due  -> POST /chat with the unified `[system: timer]` message,
- *                       then delete the entry (one-shot, never re-armed).
- *   - schedule due   -> POST /chat with the same `[system: timer]` message,
- *                       then advance `dueAt` from its cron and re-arm. A
- *                       schedule with an invalid/unresolvable cron is deleted.
- *   - heartbeat tick -> POST /chat with the `[system: heartbeat]` message, then
- *                       advance from its cron and re-arm on the fixed heartbeat
- *                       DO instance.
+ *   - countdown due  -> POST /chat with the unified `[system: timer]` message
+ *                       and `source: 'timer'`, then delete the entry (one-shot,
+ *                       never re-armed).
+ *   - schedule due   -> POST /chat with the same `[system: timer]` message and
+ *                       `source: 'timer'`, then advance `dueAt` from its cron
+ *                       and re-arm. A schedule with an invalid/unresolvable cron
+ *                       is deleted.
+ *   - heartbeat tick -> POST /chat with the `[system: heartbeat]` message and
+ *                       `source: 'heartbeat'`, then advance from its cron and
+ *                       re-arm on the fixed heartbeat DO instance.
  *   - stopwatch      -> never reaches the DO (pure KV), so no fire handler.
  *
  * DND checks are gone: countdown/schedule/heartbeat always POST /chat. DND
- * judgment moved to the alive side.
+ * judgment moved to the alive side, which keys on the body `source` field
+ * (`'timer'` | `'heartbeat'` | `'user'`) to decide what to block/answer.
  *
  * EdgeOne URL / auth come from env vars (EDGEONE_BASE_URL, EDGEONE_AUTH_TOKEN).
  */
@@ -44,15 +47,23 @@ function edgeHeaders(env: Env): Record<string, string> {
   return headers
 }
 
-/** POST to alive's /chat. Returns true when the EdgeOne side accepted it. */
-export async function postChat(env: Env, message: string): Promise<boolean> {
+/** Message source alive's DND logic keys on (see alive agents/_dnd.ts). */
+export type ChatSource = 'user' | 'heartbeat' | 'timer'
+
+/**
+ * POST to alive's /chat. The body carries the message AND its `source` so
+ * alive's DND gate can classify it (`'timer'` for countdown/schedule fires,
+ * `'heartbeat'` for the periodic heartbeat tick). Returns true when the
+ * EdgeOne side accepted it.
+ */
+export async function postChat(env: Env, message: string, source: ChatSource): Promise<boolean> {
   const base = edgeBase(env)
   if (!base) return false
   try {
     const res = await fetch(`${base}/chat`, {
       method: 'POST',
       headers: edgeHeaders(env),
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({ message, source }),
     })
     return res.ok || res.status === 204
   } catch {
@@ -93,7 +104,7 @@ export async function fireCountdown(env: Env, id: string): Promise<FireResult> {
   // Stale alarm (record exists but not yet due) must not fire early.
   if (typeof entry.dueAt !== 'number' || entry.dueAt > Date.now()) return result
 
-  const ok = await postChat(env, formatSystemMessage(entry, new Date().toISOString()))
+  const ok = await postChat(env, formatSystemMessage(entry, new Date().toISOString()), 'timer')
   await deleteEntry(env, id)
   if (ok) result.delivered += 1
   else result.errors += 1
@@ -117,7 +128,7 @@ export async function fireSchedule(
   if (!entry || entry.type !== 'schedule') return result
   if (typeof entry.dueAt !== 'number' || entry.dueAt > Date.now()) return result
 
-  const ok = await postChat(env, formatSystemMessage(entry, new Date().toISOString()))
+  const ok = await postChat(env, formatSystemMessage(entry, new Date().toISOString()), 'timer')
   if (ok) result.delivered += 1
   else result.errors += 1
 
@@ -138,7 +149,7 @@ export async function fireSchedule(
  * longer resolves (caller should not re-arm).
  */
 export async function advanceHeartbeat(env: Env): Promise<number | null> {
-  await postChat(env, formatHeartbeatMessage(new Date().toISOString()))
+  await postChat(env, formatHeartbeatMessage(new Date().toISOString()), 'heartbeat')
   const cfg = await getHeartbeat(env)
   if (!cfg?.cron) return null
   const next = nextFire(cfg.cron, Date.now())
