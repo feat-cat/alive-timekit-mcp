@@ -1,8 +1,7 @@
 /**
  * The three kinds of a unified timer entry. A single `id` is shared across all
- * three; an id may belong to exactly one type. DND source semantics are kept in
- * `ScheduledEntry`/`DndMask`/`FireKind` below for alive-side reference — they
- * are no longer exposed by the MCP tools (DND logic moved to alive).
+ * three; an id may belong to exactly one type. DND source semantics live on the
+ * alive side (eo-agent agents/_dnd.ts) — cf-mcp just POSTs a `source` field.
  */
 export type TimerType = 'countdown' | 'schedule' | 'stopwatch'
 
@@ -47,50 +46,4 @@ export interface HeartbeatConfig {
   nextAt?: number
   /** Created at (epoch ms), informational. */
   createdAt?: number
-}
-
-/* ------------------------------------------------------------------ */
-/* Legacy DND types — kept for alive-side reference (not used by MCP). */
-/* ------------------------------------------------------------------ */
-
-/** Fire sources that can be individually blocked by DND. */
-export type FireKind = 'user' | 'heartbeat' | 'alarm' | 'timer'
-
-/**
- * A scheduled entry (timer / alarm / schedule) stored in KV.
- * - timer:   one-shot, fires once when `dueAt` passes, then is removed.
- * - alarm:   one-shot, same as a timer but labeled as an alarm.
- * - schedule: cron-expression based, repeats; `dueAt` is the next fire time.
- */
-export interface ScheduledEntry {
-  id: string
-  kind: 'timer' | 'alarm' | 'schedule'
-  /** Epoch ms when the entry should fire (next fire for schedules). */
-  dueAt: number
-  /** The message carried to alive when this fires (e.g. "时间到了：休息"). */
-  note?: string
-  /** For schedules: the cron expression (kept for rescheduling). */
-  cron?: string
-  /** Whether a repeating schedule entry has already fired this cycle. */
-  fired?: boolean
-  /** Created at (epoch ms), informational. */
-  createdAt?: number
-}
-
-/**
- * DND (do-not-disturb) mask. While unexpired, any fire source listed in
- * `blocked` is suppressed:
- *   - `user`      incoming /chat → alive returns empty (AI "sleeps through")
- *   - `heartbeat` scheduled heartbeat → still runs but is not delivered aloud
- *   - `alarm`/`timer` fire sources → not sent to alive
- * The MCP tool enforces a max duration (e.g. 12h) so the AI cannot brick
- * itself with an eternal DND.
- */
-export interface DndMask {
-  /** Epoch ms when the DND expires. */
-  expiresAt: number
-  /** Sources blocked while the mask is active. */
-  blocked: FireKind[]
-  /** Human note explaining the DND (optional). */
-  reason?: string
 }

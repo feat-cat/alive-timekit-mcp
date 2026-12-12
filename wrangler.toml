@@ -34,13 +34,14 @@ new_sqlite_classes = ["TimerDurableObject"]
 # Runtime vars. Fill via `npx wrangler secret put ...` / `wrangler deploy --var`:
 #   EDGEONE_BASE_URL    e.g. https://alive.example.com  (scheme + host, no path)
 #   EDGEONE_AUTH_TOKEN  optional bearer token alive's /chat requires
+#   SOURCE_TOKEN        optional shared secret sent as `x-source-token` to alive's
+#                       /chat (S-1 DND source trust). Pair with alive's
+#                       ALIVE_SOURCE_TOKEN. Unset = no header (alive trusts body).
+#   MCP_AUTH_TOKEN      optional bearer token gating THIS worker's endpoints
+#                       (MCP POST + GET /__heartbeat + GET status). Unset = open.
 [vars]
 EDGEONE_BASE_URL = ""
 EDGEONE_AUTH_TOKEN = ""
 # Show/hide the `heartbeat_set` MCP tool. Set to "false" to hide it entirely
 # (alive won't see it in tools/list). Default empty = enabled.
 HEARTBEAT_ENABLED = ""
-# Legacy minute-based cadence for the fixed heartbeat DO, kept for compat.
-# 0/empty = disabled. The preferred way to configure heartbeat is the
-# `heartbeat_set` MCP tool (cron, min 1 week).
-HEARTBEAT_INTERVAL_MINUTES = "60"

@@ -22,7 +22,7 @@ import { putEntry, getEntry, deleteEntry, listEntries, putHeartbeat } from './st
 import type { TimerEntry, TimerType } from './types'
 import type { Env } from './env'
 import { nextFire, cronPeriodMs } from './cron'
-import { armHeartbeatOnce } from './dispatch'
+import { armHeartbeatOnce, clearDeliveryError } from './dispatch'
 
 export const PROTOCOL_VERSION = '2025-03-26'
 
@@ -91,7 +91,10 @@ function toText(result: unknown, isError = false): { content: string; isError: b
 }
 
 function makeId(): string {
-  return `t_${Date.now()}_${Math.floor(Math.random() * 1e6)}`
+  // L-3: crypto.randomUUID is collision-safe and supported on Workers; the
+  // short prefix keeps ids readable/human-addressable (t_ for timer entries).
+  const uuid = crypto.randomUUID().replace(/-/g, '')
+  return `t_${uuid.slice(0, 16)}`
 }
 
 /** Elapsed stopwatch time in ms, including the currently-running segment. */
@@ -263,8 +266,10 @@ const TIMER_RESET: ToolDef = {
       return toText(`stopwatch ${tid} 已清零（停止态）。`)
     }
 
-    // countdown
-    await doCancel(env, tid)
+    // countdown: drop the DO alarm first. If the DO reject/throw, the KV row is
+    // left untouched (S-3: no permanent KV/DO fork — the alarm still owns it).
+    const cancelled = await doCancel(env, tid)
+    if (!cancelled) return toText('countdown 重置失败：DO 取消失败，KV 未改动，请重试。', true)
     // Reset the due time to the original delay from now (if a delay was given),
     // otherwise drop the alarm and stop scheduling.
     const delay = entry.delaySeconds
@@ -273,9 +278,11 @@ const TIMER_RESET: ToolDef = {
       await putEntry(env, { ...entry, dueAt })
       const armed = await doArm(env, tid, dueAt)
       if (!armed) return toText('countdown 已重置但 DO 重新武装失败，请重试。', true)
+      clearDeliveryError(tid)
       return toText(`countdown ${tid} 已重置，重新触发 ${new Date(dueAt).toISOString()}。`)
     }
     await deleteEntry(env, tid)
+    clearDeliveryError(tid)
     return toText(`countdown ${tid} 已重置并清除（无 delaySeconds，删除条目）。`)
   },
 }
@@ -331,7 +338,13 @@ const TIMER_CANCEL: ToolDef = {
     if (!tid) return toText('timer_cancel 需要 id。', true)
     const entry = await getEntry(env, tid)
     if (!entry) return toText(`未找到 id=${tid}。`, true)
-    if (entry.type !== 'stopwatch') await doCancel(env, tid)
+    if (entry.type !== 'stopwatch') {
+      // S-3: only delete KV after the DO alarm is actually dropped, so a failed
+      // cancel cannot leave a zombie alarm firing against a deleted row.
+      const cancelled = await doCancel(env, tid)
+      if (!cancelled) return toText(`取消 ${entry.type} ${tid} 失败：DO 取消失败，KV 未改动，请重试。`, true)
+      clearDeliveryError(tid)
+    }
     await deleteEntry(env, tid)
     return toText(`已取消 ${entry.type} ${tid}。`)
   },
@@ -387,7 +400,6 @@ const STATUS_LIST: ToolDef = {
 
 function heartbeatEnabled(env: Env): boolean {
   if (env.HEARTBEAT_ENABLED === 'false' || env.HEARTBEAT_ENABLED === '0') return false
-  if (env.HEARTBEAT_INTERVAL_MINUTES === '0') return false
   return true
 }
 

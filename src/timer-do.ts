@@ -110,7 +110,9 @@ export class TimerDurableObject {
     if (!entry) return // cancelled or already fired — nothing to do.
 
     if (entry.type === 'countdown') {
-      await fireCountdown(this.env, entry.id)
+      // S-3: on delivery failure fireCountdown re-arms a retry window itself
+      // (or deletes after the retry budget); the DO only supplies setAlarm.
+      await fireCountdown(this.env, entry.id, (next) => this.ctx.storage.setAlarm(next))
     } else if (entry.type === 'schedule') {
       // Schedules re-arm their own next cycle inside fireSchedule.
       await fireSchedule(this.env, entry.id, (next) => this.ctx.storage.setAlarm(next))
