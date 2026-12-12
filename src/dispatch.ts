@@ -1,0 +1,181 @@
+/**
+ * EdgeOne delivery + alarm-driven dispatch for the Durable Object scheduler.
+ *
+ * This module owns the "when an entry is due, do something" logic. It is
+ * called from the Durable Object's alarm() handler (see timer-do.ts), NOT from
+ * a per-minute cron — there is no cron trigger anymore.
+ *
+ * Behavior:
+ *   - countdown due  -> POST /chat with the unified `[system: timer]` message,
+ *                       then delete the entry (one-shot, never re-armed).
+ *   - schedule due   -> POST /chat with the same `[system: timer]` message,
+ *                       then advance `dueAt` from its cron and re-arm. A
+ *                       schedule with an invalid/unresolvable cron is deleted.
+ *   - heartbeat tick -> POST /chat with the `[system: heartbeat]` message, then
+ *                       advance from its cron and re-arm on the fixed heartbeat
+ *                       DO instance.
+ *   - stopwatch      -> never reaches the DO (pure KV), so no fire handler.
+ *
+ * DND checks are gone: countdown/schedule/heartbeat always POST /chat. DND
+ * judgment moved to the alive side.
+ *
+ * EdgeOne URL / auth come from env vars (EDGEONE_BASE_URL, EDGEONE_AUTH_TOKEN).
+ */
+import { getEntry, deleteEntry, putEntry, getHeartbeat, putHeartbeat } from './store'
+import type { TimerEntry } from './types'
+import type { Env } from './env'
+import { nextFire } from './cron'
+
+/** Result of one alarm() fire (used by the DO for logging/tests). */
+export interface FireResult {
+  delivered: number
+  blocked: number
+  errors: number
+}
+
+function edgeBase(env: Env): string {
+  return env.EDGEONE_BASE_URL?.trim() ?? ''
+}
+
+function edgeHeaders(env: Env): Record<string, string> {
+  const headers: Record<string, string> = { 'content-type': 'application/json' }
+  const token = env.EDGEONE_AUTH_TOKEN?.trim()
+  if (token) headers.authorization = `Bearer ${token}`
+  return headers
+}
+
+/** POST to alive's /chat. Returns true when the EdgeOne side accepted it. */
+export async function postChat(env: Env, message: string): Promise<boolean> {
+  const base = edgeBase(env)
+  if (!base) return false
+  try {
+    const res = await fetch(`${base}/chat`, {
+      method: 'POST',
+      headers: edgeHeaders(env),
+      body: JSON.stringify({ message }),
+    })
+    return res.ok || res.status === 204
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Build the `message` body for a fired countdown/schedule. Structure:
+ *
+ *   [system: timer]
+ *   id: <id>
+ *   type: <countdown|schedule>
+ *   time: <trigger ISO>
+ *   describe: <note>     (omitted when no note)
+ *
+ * `id`/`type`/`time` are the keys alive's DND logic keys on — keep them.
+ */
+export function formatSystemMessage(entry: TimerEntry, timeIso: string): string {
+  const lines = ['[system: timer]', `id: ${entry.id}`, `type: ${entry.type}`, `time: ${timeIso}`]
+  if (entry.note) lines.push(`describe: ${entry.note}`)
+  return lines.join('\n')
+}
+
+/** Build the `message` body for a heartbeat tick. */
+export function formatHeartbeatMessage(timeIso: string): string {
+  return `[system: heartbeat]\ntime: ${timeIso}`
+}
+
+/**
+ * Fire a countdown entry by id. The DO that owns it called us from its alarm();
+ * we deliver once, then delete. Never re-armed.
+ */
+export async function fireCountdown(env: Env, id: string): Promise<FireResult> {
+  const result: FireResult = { delivered: 0, blocked: 0, errors: 0 }
+  const entry = await getEntry(env, id)
+  if (!entry || entry.type !== 'countdown') return result
+  // Stale alarm (record exists but not yet due) must not fire early.
+  if (typeof entry.dueAt !== 'number' || entry.dueAt > Date.now()) return result
+
+  const ok = await postChat(env, formatSystemMessage(entry, new Date().toISOString()))
+  await deleteEntry(env, id)
+  if (ok) result.delivered += 1
+  else result.errors += 1
+  return result
+}
+
+/**
+ * Fire a schedule entry by id. Deliver, then advance `dueAt` from its cron and
+ * re-arm the owning DO for the next fire. A schedule whose cron no longer
+ * resolves is deleted after delivering.
+ *
+ * @param rearm callback the DO provides to setAlarm for the next cycle.
+ */
+export async function fireSchedule(
+  env: Env,
+  id: string,
+  rearm: (nextDueAt: number) => Promise<void>,
+): Promise<FireResult> {
+  const result: FireResult = { delivered: 0, blocked: 0, errors: 0 }
+  const entry = await getEntry(env, id)
+  if (!entry || entry.type !== 'schedule') return result
+  if (typeof entry.dueAt !== 'number' || entry.dueAt > Date.now()) return result
+
+  const ok = await postChat(env, formatSystemMessage(entry, new Date().toISOString()))
+  if (ok) result.delivered += 1
+  else result.errors += 1
+
+  const next = entry.cron ? nextFire(entry.cron, entry.dueAt) : null
+  if (next !== null) {
+    await putEntry(env, { ...entry, dueAt: next })
+    await rearm(next)
+  } else {
+    await deleteEntry(env, id)
+  }
+  return result
+}
+
+/**
+ * Fire the periodic heartbeat: POST /chat with the fixed heartbeat message,
+ * then advance the schedule's cron and return the next fire time so the fixed
+ * heartbeat DO re-arms. Returns null when there is no schedule or its cron no
+ * longer resolves (caller should not re-arm).
+ */
+export async function advanceHeartbeat(env: Env): Promise<number | null> {
+  await postChat(env, formatHeartbeatMessage(new Date().toISOString()))
+  const cfg = await getHeartbeat(env)
+  if (!cfg?.cron) return null
+  const next = nextFire(cfg.cron, Date.now())
+  if (next === null) return null
+  await putHeartbeat(env, { ...cfg, nextAt: next })
+  return next
+}
+
+/** Milliseconds per minute — kept for boot arming. */
+export const MINUTE_MS = 60_000
+
+/** Round a timestamp up to the next whole minute (legacy cadence helper). */
+export function nextMinuteAligned(ms: number): number {
+  return Math.ceil(ms / MINUTE_MS) * MINUTE_MS
+}
+
+/** List all unified timer entries (for a health/status endpoint). */
+export async function listAll(env: Env): Promise<TimerEntry[]> {
+  const { listEntries } = await import('./store')
+  return listEntries(env)
+}
+
+/**
+ * Arm the fixed heartbeat DO from the stored heartbeat config (used by
+ * `GET /__heartbeat` boot and by `heartbeat_set`). Returns false when there is
+ * no resolvable cron yet.
+ */
+export async function armHeartbeatOnce(env: Env): Promise<boolean> {
+  const cfg = await getHeartbeat(env)
+  if (!cfg?.cron) return false
+  const next = nextFire(cfg.cron, Date.now())
+  if (next === null) return false
+  const { HEARTBEAT_DO_NAME } = await import('./timer-do')
+  const stub = env.TIMER_DO.get(env.TIMER_DO.idFromName(HEARTBEAT_DO_NAME))
+  const res = await stub.fetch('https://do/heartbeat', {
+    method: 'POST',
+    body: JSON.stringify({ op: 'heartbeat_arm', dueAt: next }),
+  })
+  return res.ok
+}
