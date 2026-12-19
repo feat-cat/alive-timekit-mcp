@@ -18,11 +18,11 @@
  * long-lived session per request is wasteful. alive re-initializes per request
  * (its client captures the session id) — we simply accept and respond.
  */
-import { putEntry, getEntry, deleteEntry, listEntries, putHeartbeat } from './store'
-import type { TimerEntry, TimerType } from './types'
-import type { Env } from './env'
-import { nextFire, cronPeriodMs } from './cron'
-import { armHeartbeatOnce, clearDeliveryError } from './dispatch'
+import { putEntry, getEntry, deleteEntry, listEntries, putHeartbeat } from './store.ts'
+import type { TimerEntry, TimerType } from './types.ts'
+import type { Env } from './env.ts'
+import { nextFire, cronPeriodMs } from './cron.ts'
+import { armHeartbeatOnce, clearDeliveryError } from './dispatch.ts'
 
 export const PROTOCOL_VERSION = '2025-03-26'
 
@@ -313,9 +313,13 @@ const TIMER_STATUS: ToolDef = {
         const secs = Math.floor(elapsedMs(e, now) / 1000)
         return `${base} state=${e.state ?? 'stopped'} 累计=${secs}s${e.note ? ` note=${e.note}` : ''}`
       }
-      const dueLabel = e.type === 'countdown' ? 'dueAt' : 'cron'
-      const timePart = e.dueAt ? ` next=${new Date(e.dueAt).toISOString()}` : ''
-      return `${base} ${dueLabel}=${e.cron ?? ''}${timePart}${e.note ? ` note=${e.note}` : ''}`
+      if (e.type === 'countdown') {
+        // countdown has no cron — its due time is `dueAt` (P3-2: no dangling `cron=`).
+        const when = typeof e.dueAt === 'number' ? new Date(e.dueAt).toISOString() : ''
+        return `${base} dueAt=${when}${e.note ? ` note=${e.note}` : ''}`
+      }
+      const timePart = typeof e.dueAt === 'number' ? ` next=${new Date(e.dueAt).toISOString()}` : ''
+      return `${base} cron=${e.cron ?? ''}${timePart}${e.note ? ` note=${e.note}` : ''}`
     })
     return toText(lines.join('\n'))
   },
@@ -435,7 +439,7 @@ export function handleMcpRequest(env: Env, bodyText: string): Response | Promise
     return jsonRpcResult(id, {
       protocolVersion: PROTOCOL_VERSION,
       capabilities: { tools: {} },
-      serverInfo: { name: 'cf-mcp', version: '0.1.0' },
+      serverInfo: { name: 'alive-timekit-mcp', version: '0.1.0' },
     })
   }
   if (method === 'notifications/initialized') {

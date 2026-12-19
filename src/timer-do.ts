@@ -1,5 +1,5 @@
 /**
- * TimerDurableObject — event-driven scheduler for cf-mcp.
+ * TimerDurableObject — event-driven scheduler for alive-timekit-mcp.
  *
  * One DO instance per scheduled entry: idFromName(entry.id) for countdown/
  * schedule entries, plus a fixed idFromName("heartbeat") instance for the
@@ -19,9 +19,9 @@
  *
  * Request bodies are JSON: { op, id?, dueAt? }. Responses are { ok, error? }.
  */
-import { fireCountdown, fireSchedule, advanceHeartbeat } from './dispatch'
-import { getEntry } from './store'
-import type { Env } from './env'
+import { fireCountdown, fireSchedule, advanceHeartbeat } from './dispatch.ts'
+import { getEntry } from './store.ts'
+import type { Env } from './env.ts'
 
 /** Canonical name of the fixed heartbeat DO instance. */
 export const HEARTBEAT_DO_NAME = 'heartbeat'

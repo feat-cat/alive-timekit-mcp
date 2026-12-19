@@ -17,8 +17,8 @@
  * the AI sets/clears something; every due check is a read), so it is fine.
  * All values are JSON strings.
  */
-import type { TimerEntry, HeartbeatConfig } from './types'
-import type { Env } from './env'
+import type { TimerEntry, HeartbeatConfig } from './types.ts'
+import type { Env } from './env.ts'
 
 const ENTRY_PREFIX = 'timers:'
 const HEARTBEAT_KEY = 'heartbeat'

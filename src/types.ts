@@ -1,7 +1,7 @@
 /**
  * The three kinds of a unified timer entry. A single `id` is shared across all
  * three; an id may belong to exactly one type. DND source semantics live on the
- * alive side (eo-agent agents/_dnd.ts) — cf-mcp just POSTs a `source` field.
+ * alive side (eo-agent agents/_dnd.ts) — alive-timekit-mcp just POSTs a `source` field.
  */
 export type TimerType = 'countdown' | 'schedule' | 'stopwatch'
 

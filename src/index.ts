@@ -1,5 +1,5 @@
 /**
- * cf-mcp worker entry.
+ * alive-timekit-mcp worker entry.
  *
  *   fetch()         MCP endpoint (Streamable HTTP, JSON-RPC 2.0) — the URL
  *                   alive's ALIVE_MCP_SERVERS points at.
@@ -17,8 +17,8 @@
  * entry owns a DO instance armed with setAlarm(dueAt), and the DO's alarm()
  * handler delivers to EdgeOne when due. Zero idle cost.
  */
-import type { Env } from './env'
-import { TimerDurableObject } from './timer-do'
+import type { Env } from './env.ts'
+import { TimerDurableObject } from './timer-do.ts'
 
 // Wrangler requires Durable Object classes to be exported from the entrypoint.
 export { TimerDurableObject }
@@ -58,7 +58,7 @@ export default {
     // the stored heartbeat config (see heartbeat_set). If none is configured it
     // reports `ok:false` — configure one via the heartbeat_set tool.
     if (url.pathname === '/__heartbeat') {
-      const { armHeartbeatOnce } = await import('./dispatch')
+      const { armHeartbeatOnce } = await import('./dispatch.ts')
       const ok = await armHeartbeatOnce(env)
       return new Response(JSON.stringify({ ok }), {
         status: ok ? 200 : 500,
@@ -68,7 +68,7 @@ export default {
 
     // A lightweight GET health/status probe (also lets you browse the tables).
     if (request.method === 'GET') {
-      const { listAll, deliveryErrorCount } = await import('./dispatch')
+      const { listAll, deliveryErrorCount } = await import('./dispatch.ts')
       const entries = await listAll(env)
       const deliveryErrors: Record<string, number> = {}
       for (const entry of entries) {
@@ -84,7 +84,7 @@ export default {
 
     // POST = MCP JSON-RPC.
     if (request.method === 'POST') {
-      const { handleMcpRequest } = await import('./mcp')
+      const { handleMcpRequest } = await import('./mcp.ts')
       const body = await request.text()
       return handleMcpRequest(env, body)
     }

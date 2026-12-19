@@ -1,119 +1,124 @@
-# cf-mcp — CF-side scheduler center for alive
+# alive-timekit-mcp — CF-side scheduler center for alive
 
-给 alive 提供"时间观念"的 **Cloudflare Workers** 调度中心。alive 本体跑在 EdgeOne，
-靠 CF 的 **Durable Object Alarms** 做定时/闹钟/免打扰的调度，绕开 EdgeOne 免费版
-"cron 最小间隔 1 天"的限制。
+**English** | [简体中文](README.zh-CN.md)
 
-## 它做什么
+*alive-timekit-mcp* is a **Cloudflare Workers** scheduler center that gives alive a sense of time. alive itself runs on EdgeOne; timers/alarms/do-not-disturb are scheduled with CF's **Durable Object Alarms**, bypassing the EdgeOne free plan's "cron minimum interval of 1 day" limitation.
 
-| 能力 | 机制 |
+## What it does
+
+| Capability | Mechanism |
 |---|---|
-| **countdown 倒计时** | MCP `timer_create(type=countdown)` 写到本服务 KV；对应一个 DO 实例，`setAlarm(dueAt)` 精确到毫秒触发，到点 POST alive 的 `/chat`（`[system: timer]` 消息 + `source: 'timer'`）并删记录 |
-| **schedule 周期定时** | `timer_create(type=schedule)` 存 5 段 cron；到点 POST `/chat`（`source: 'timer'`）并按 cron 算下次触发、DO 续期 |
-| **stopwatch 秒表** | 纯 KV 正着计秒（startAt+accumulatedMs+state），不上 DO、不 POST `/chat`，只接受 note |
-| **heartbeat 心跳** | 固定 DO 实例（`idFromName("heartbeat")`）到点 POST alive 的 `/chat`（`[system: heartbeat]` 消息 + `source: 'heartbeat'`），按 `heartbeat_set` 的 cron 续期 |
-| **免打扰 / DND** | 已移到 alive 侧（本服务不再判断）；countdown/schedule/heartbeat 到点一律 POST `/chat`，请求体带 `source` 字段（`'timer'` / `'heartbeat'`），是否打扰由 alive 判断 |
+| **countdown** | MCP `timer_create(type=countdown)` writes to this service's KV; a dedicated DO instance fires via `setAlarm(dueAt)` at millisecond precision, then POSTs alive's `/chat` (`[system: timer]` message + `source: 'timer'`) and deletes the record |
+| **schedule** | `timer_create(type=schedule)` stores a 5-field cron; on fire it POSTs `/chat` (`source: 'timer'`), computes the next trigger from the cron, and renews the DO alarm |
+| **stopwatch** | Pure KV counting seconds forward (`startAt` + `accumulatedMs` + `state`); no DO, no `/chat` POST, only accepts a note |
+| **heartbeat** | A fixed DO instance (`idFromName("heartbeat")`) POSTs alive's `/chat` (`[system: heartbeat]` message + `source: 'heartbeat'`) when due and renews according to the `heartbeat_set` cron |
+| **Do Not Disturb / DND** | Moved to the alive side (this service no longer decides); countdown/schedule/heartbeat always POST `/chat` when they fire, carrying a `source` field (`'timer'` / `'heartbeat'`) in the body — whether it disturbs is decided by alive |
 
-## 架构
+## Architecture
 
 ```
-CF (cf-mcp, 本仓库)                  EdgeOne (alive 本体)
-┌──────────────────────┐            ┌───────────────────────┐
-│ fetch()  MCP 端点      │◄──MCP───   │ alive 的 _mcp 客户端    │
-│   统一 timer 工具组     │            │ (ALIVE_MCP_SERVERS 指向) │
-│   timer_create/start/ │            │                        │
-│   pause/reset/status/ │──HTTP──→   │ /chat（timer/heartbeat）│
-│   cancel + heartbeat  │            │ 记忆/对话/上下文/DND判断 │
-│ Durable Object alarms  │            │                        │
-│   setAlarm → alarm()   │            │                        │
-└──────────────────────┘            └───────────────────────┘
+CF (alive-timekit-mcp, this repo)              EdgeOne (alive itself)
+┌──────────────────────┐           ┌───────────────────────┐
+│ fetch() MCP endpoint  │◄──MCP────  │ alive's _mcp client    │
+│   unified timer tools │           │ (ALIVE_MCP_SERVERS →)  │
+│   timer_create/start/ │           │                         │
+│   pause/reset/status/ │──HTTP──→  │ /chat (timer/heartbeat) │
+│   cancel + heartbeat  │           │ memory/context/DND      │
+│ Durable Object alarms │           │                         │
+│   setAlarm → alarm()  │           │                         │
+└──────────────────────┘           └───────────────────────┘
 ```
 
-- **KV 是单一事实来源**：所有统一 timer 条目（`timers/<id>`）和 heartbeat 配置存在 `SCHEDULE_KV`；`timer_status`/`status_list` 直接读 KV。
-- **DO 只做"定时触发"角色**：countdown/schedule 各对应一个 DO 实例
-  （`TIMER_DO.idFromName(entry.id)`），DO storage 不存业务数据，只负责
-  `setAlarm(dueAt)` → 到点 `alarm()` 被调用。stopwatch 不上 DO。
-- **`alarm()` 触发流程**：读 KV 里的条目 → 按 type 分发 → countdown POST `/chat` 后删 KV 并**绝不 setAlarm 下一个**；schedule POST `/chat` 后按 cron 重算下次并续期；heartbeat DO 同理续期。
-- **无 Cron Trigger**：`wrangler.toml` 里已删除 `[triggers] crons`，彻底零空转。
+- **KV is the single source of truth**: all unified timer entries (`timers/<id>`) and heartbeat config live in `SCHEDULE_KV`; `timer_status` / `status_list` read KV directly.
+- **DOs only play the "fire on time" role**: countdown/schedule each map to a DO instance
+  (`TIMER_DO.idFromName(entry.id)`); DO storage holds no business data, it only does
+  `setAlarm(dueAt)` → `alarm()` is invoked when due. stopwatch does not use DO.
+- **`alarm()` trigger flow**: read the entry from KV → dispatch by type → countdown POSTs `/chat` then deletes the KV entry and **never sets the next alarm**; schedule POSTs `/chat`, recomputes the next fire from the cron, and renews; the heartbeat DO renews the same way.
+- **No Cron Trigger**: `[triggers] crons` has been removed from `wrangler.toml` — zero idle cycles.
 
-## MCP 工具（给 alive 用）
+## MCP tools (for alive)
 
-统一 timer 工具组（一个 id 贯穿三种类型，id 唯一，只属于一种 type）：
+Unified timer tool group (one id spans all three types; an id is unique and belongs to exactly one type):
 
-- `timer_create` — 建条目。`type` 必填：`countdown`（给 dueAt 或 delaySeconds，到点 POST /chat 后删）、`schedule`（给 5 段 cron，到点 POST /chat 并按 cron 续期）、`stopwatch`（纯 KV 正着计秒表，不 POST /chat；传时间参数报错）。返回生成的 id。
-- `timer_start` — 仅 stopwatch：暂停/停止 → 运行。
-- `timer_pause` — 仅 stopwatch：运行 → 暂停（累计秒数）。
-- `timer_reset` — stopwatch（清零停止态）/ countdown（删 DO alarm + 重置）；schedule 报错。
-- `timer_status` — 查询，可按 `type` 筛选（不传=全部）：id、type、状态、剩余时间/累计秒数。
-- `timer_cancel` — 通用取消：任意 id（countdown/schedule 删 KV + DO deleteAlarm；stopwatch 删 KV）。
+- `timer_create` — creates an entry. `type` is required: `countdown` (give `dueAt` or `delaySeconds`; POSTs /chat when due, then deletes the record), `schedule` (give a 5-field cron; POSTs /chat when due and renews per the cron), `stopwatch` (pure-KV stopwatch counting forward; never POSTs /chat; passing time parameters errors out). Returns the generated id.
+- `timer_start` — stopwatch only: paused/stopped → running.
+- `timer_pause` — stopwatch only: running → paused (accumulated seconds).
+- `timer_reset` — stopwatch (reset the stopped state to zero) / countdown (delete DO alarm + reset); errors for schedule.
+- `timer_status` — query, filterable by `type` (omitted = all): id, type, state, remaining time / accumulated seconds.
+- `timer_cancel` — generic cancel: any id (countdown/schedule delete KV + DO deleteAlarm; stopwatch deletes KV).
 
-独立 heartbeat：
+Standalone heartbeat:
 
-- `heartbeat_set` — 设周期性 heartbeat（5 段 cron，周期须 >= 1 周）；到点 POST /chat 固定 heartbeat 消息并续期。`HEARTBEAT_ENABLED=false` 时不显示此工具。
+- `heartbeat_set` — sets a periodic heartbeat (5-field cron, period must be >= 1 week); POSTs a fixed heartbeat message to /chat when due and renews. Hidden when `HEARTBEAT_ENABLED=false`.
 
-- `status_list` — 列出所有 timer 条目（countdown/schedule/stopwatch），不含免打扰（dnd 已移到 alive 侧）。
+- `status_list` — lists all timer entries (countdown/schedule/stopwatch); no DND entries (dnd moved to the alive side).
 
-> 注：旧工具 `timer_set` / `alarm_set` / `schedule_set` / `dnd_set` / `dnd_clear` / `dnd_get` 已移除/改名，由上面统一工具组取代。旧版 `ScheduledEntry` / `DndMask` / `FireKind` 类型与 `putTimer`/`getTimer`/`putAlarm`/`putSchedule`/`putDnd`/`isBlocked` 等存取函数也已在 `types.ts`/`store.ts` 删除（L-1）——dnd 判断完全在 alive 侧，这里不需要任何遗留代码。
+> Note: the old tools `timer_set` / `alarm_set` / `schedule_set` / `dnd_set` / `dnd_clear` / `dnd_get` have been removed/renamed and replaced by the unified tool group above. The old `ScheduledEntry` / `DndMask` / `FireKind` types and the accessors `putTimer` / `getTimer` / `putAlarm` / `putSchedule` / `putDnd` / `isBlocked` were also deleted from `types.ts` / `store.ts` (L-1) — DND decisions live entirely on the alive side, no legacy code is needed here.
 
-## 部署
+## Deployment
 
 ```bash
-# 1. 装依赖、起 KV
+# 1. Install dependencies, create the KV namespace
 npm install
-npx wrangler kv namespace create SCHEDULE_KV   # 把返回的 id 填进 wrangler.toml
+npx wrangler kv namespace create SCHEDULE_KV   # paste the returned id into wrangler.toml
 
-# 2. 设环境变量（EdgeOne 的地址、token 与安全密钥）
-npx wrangler secret put EDGEONE_BASE_URL        # 如 https://alive.example.com
-npx wrangler secret put EDGEONE_AUTH_TOKEN      # alive /chat 需要的 bearer token
-npx wrangler secret put MCP_AUTH_TOKEN          # 本 worker 自身端点的 bearer token（MCP POST + GET /__heartbeat + GET status，S-2）
-# 可选：EDGEONE_CONVERSATION_ID（默认 'eo-self'，见下表）
+# 2. Set environment variables (EdgeOne URL, token, and the auth secret)
+npx wrangler secret put EDGEONE_BASE_URL        # e.g. https://alive.example.com
+npx wrangler secret put EDGEONE_AUTH_TOKEN      # bearer token required by alive /chat
+npx wrangler secret put MCP_AUTH_TOKEN          # bearer token for this worker's own endpoints (MCP POST + GET /__heartbeat + GET status, S-2)
+# optional: EDGEONE_CONVERSATION_ID (default 'eo-self', see table below)
 
-# 3. 本地调试
+# 3. Local development
 npm run dev
 
-# 4. 部署（会创建 DO 类迁移 + KV）
+# 4. Deploy (creates DO class migration + KV)
 npm run deploy
 
-# 5. 部署后武装 heartbeat（一次即可，DO 之后自循环）
-curl https://<cf-mcp>.workers.dev/__heartbeat -H 'authorization: Bearer <MCP_AUTH_TOKEN>'
+# 5. Arm the heartbeat after deploying (once is enough; the DO keeps looping itself)
+curl https://<alive-timekit-mcp>.workers.dev/__heartbeat -H 'authorization: Bearer <MCP_AUTH_TOKEN>'
 ```
 
-部署后，把返回的 worker URL 填到 alive 的环境变量：
-`ALIVE_MCP_SERVERS=https://<cf-mcp>.workers.dev#<MCP_AUTH_TOKEN>`（带了 token 才能通过本 worker 的鉴权）。
+After deploying, put the returned worker URL into alive's environment variables:
+`ALIVE_MCP_SERVERS=https://<alive-timekit-mcp>.workers.dev#<MCP_AUTH_TOKEN>` (the token is required to pass this worker's auth).
 
-## 环境变量
+## Environment variables
 
-| 变量 | 说明 |
+| Variable | Description |
 |---|---|
-| `SCHEDULE_KV` | KV namespace binding（wrangler.toml 配） |
-| `TIMER_DO` | Durable Object binding（wrangler.toml 配，class `TimerDurableObject`） |
-| `EDGEONE_BASE_URL` | alive 的 EdgeOne 域名（scheme+host） |
-| `EDGEONE_AUTH_TOKEN` | alive `/chat` 的 bearer token（可选） |
-| `EDGEONE_CONVERSATION_ID` | 每个 `/chat` POST 携带的 `makers-conversation-id` header 值。**EdgeOne 平台层必检**（缺失返回 400），默认 `eo-self`（alive 的 SELF_ID）。仅当 alive 路由到别的 conversation 时覆盖 |
-| `MCP_AUTH_TOKEN` | **S-2** 本 worker 的 bearer token：设置后所有端点（MCP POST、GET `/__heartbeat`、GET status）都要求 `Authorization: Bearer <token>`；alive 通过 `ALIVE_MCP_SERVERS` 的 `url#token` 语法携带。未设置则开放（本地开发） |
-| `HEARTBEAT_ENABLED` | 设为 `false` 则不显示 `heartbeat_set` 工具（alive 看不到）。默认空=启用 |
+| `SCHEDULE_KV` | KV namespace binding (configured in wrangler.toml) |
+| `TIMER_DO` | Durable Object binding (configured in wrangler.toml, class `TimerDurableObject`) |
+| `EDGEONE_BASE_URL` | alive's EdgeOne domain (scheme + host) |
+| `EDGEONE_AUTH_TOKEN` | bearer token for alive `/chat` (optional) |
+| `EDGEONE_CONVERSATION_ID` | Value of the `makers-conversation-id` header sent with every `/chat` POST. **Required by the EdgeOne platform layer** (missing it returns 400); default `eo-self` (alive's SELF_ID). Override only when alive routes to a different conversation |
+| `MCP_AUTH_TOKEN` | **S-2** bearer token for this worker: when set, all endpoints (MCP POST, GET `/__heartbeat`, GET status) require `Authorization: Bearer <token>`; alive carries it via the `url#token` syntax of `ALIVE_MCP_SERVERS`. Unset = open (local development) |
+| `HEARTBEAT_ENABLED` | Set to `false` to hide the `heartbeat_set` tool (alive won't see it). Default empty = enabled |
 
-## 已知限制
+## Known limitations
 
-- **schedule/heartbeat 用 5 段基本 cron**：支持 `*`、数字、`*/n`、逗号、`-`（不含秒字段、无 `@daily` 等别名）。无法解析时 `timer_create`/`heartbeat_set` 直接报错。
-- **DND 已移到 alive 侧**：countdown/schedule/heartbeat 到点一律 POST `/chat`（统一 `[system: timer]` / `[system: heartbeat]` 消息），是否打扰由 alive 判断。`source` 字段随 body 一起发送，alive 直接信任它（自用部署，未做额外防伪）。
-- **MCP 端点鉴权**：配置 `MCP_AUTH_TOKEN` 后，所有端点（MCP POST、GET `/__heartbeat`、GET status）都要求 `Authorization: Bearer <token>`；alive 侧用 `ALIVE_MCP_SERVERS=...url#token` 携带。**生产部署请配置它**，否则任何匿名访客都能白嫖你的 DO 并触发 alive LLM。
-- **stopwatch 只存 KV、不上 DO、不 POST /chat**：适合后台无压力地计秒。
-- **投递失败重试**：countdown/schedule/heartbeat 的 POST 失败会先以 60s 重试窗口重新武装（最多 3 次）；超过上限后 countdown/schedule 条目被删除、heartbeat 停止续期，连续失败计数在 GET status 的 `deliveryErrors` 字段可见。
-- **`makers-conversation-id` 必带**：每个 `/chat` POST 都带 `makers-conversation-id`（默认 `eo-self`，即 alive 的 SELF_ID）。EdgeOne 平台层缺这个 header 直接 400，所有到点投递都会失败——早期版本因此 countdown 永远到点不触发、重试 3 次后删除。用 `EDGEONE_CONVERSATION_ID` 可覆盖。
-- **部署前存量 KV 条目**：旧版 `timers:`/`alarms:`/`schedules:` 前缀下的记录不会被新的统一前缀读取，如需触发请用新工具重新创建。
+- **schedule/heartbeat use a 5-field basic cron**: supports `*`, numbers, `*/n`, commas, and `-` (no seconds field, no `@daily`-style aliases). `timer_create` / `heartbeat_set` error out directly when a cron can't be parsed.
+- **DND moved to the alive side**: countdown/schedule/heartbeat always POST `/chat` when they fire (unified `[system: timer]` / `[system: heartbeat]` messages); whether it disturbs is decided by alive. The `source` field goes with the body and alive trusts it directly (self-hosted deployment, no extra anti-forgery).
+- **MCP endpoint auth**: with `MCP_AUTH_TOKEN` set, all endpoints (MCP POST, GET `/__heartbeat`, GET status) require `Authorization: Bearer <token>`; alive carries it with `ALIVE_MCP_SERVERS=...url#token`. **Set it for production** — otherwise any anonymous visitor can use your DOs for free and trigger alive's LLM.
+- **stopwatch is KV-only, no DO, no `/chat` POST**: suited to counting seconds quietly in the background.
+- **Delivery-failure retry**: a failed POST for countdown/schedule/heartbeat is re-armed with a 60s retry window first (up to 3 attempts); past the cap, countdown/schedule entries are deleted and the heartbeat stops renewing. The consecutive-failure count is visible in the `deliveryErrors` field of GET status.
+- **Error counts are in-process, not global**: `deliveryErrors` is a per-worker-instance in-memory counter, not KV/global stats. Under Cloudflare's multi-instance/multi-region deployment, a failing entry is counted on whichever instance retried it; GET status only shows the counts this instance has seen.
+- **`makers-conversation-id` is required**: every `/chat` POST carries `makers-conversation-id` (default `eo-self`, i.e. alive's SELF_ID). The EdgeOne platform layer returns 400 without this header, so every due delivery fails — in early versions countdowns therefore never fired and were deleted after 3 retries. Override with `EDGEONE_CONVERSATION_ID`.
+- **Pre-existing KV entries before deploying**: records under the old `timers:` / `alarms:` / `schedules:` prefixes are not read by the new unified prefix; recreate them with the new tools if you need them to fire.
 
-## 目录
+## Directory structure
 
 ```
 src/
-├── index.ts    worker 入口（fetch → MCP 端点 + Bearer 鉴权；导出 TimerDurableObject；GET /__heartbeat 武装 heartbeat；GET status 带投递错误计数）
-├── mcp.ts      Streamable HTTP MCP server（统一 timer 工具组 + heartbeat_set + status_list）
-├── store.ts    KV 存取（统一 timers 条目 + heartbeat 配置）
-├── dispatch.ts EdgeOne 投递逻辑（postChat/fireCountdown/fireSchedule/advanceHeartbeat/armHeartbeatOnce；投递失败重试与错误计数）
-├── cron.ts     5 段基本 cron 解析（nextFire/cronPeriodMs）
-├── timer-do.ts Durable Object：fetch 处理 arm/cancel/heartbeat_arm，alarm() 到点按 type 分发 POST /chat
-├── types.ts    数据模型（TimerEntry/HeartbeatConfig）
-└── env.ts      Env 接口（含 TIMER_DO binding + MCP_AUTH_TOKEN + HEARTBEAT_ENABLED）
-wrangler.toml   KV + DO bindings + migration + 环境变量（无 cron）
+├── index.ts    worker entry (fetch → MCP endpoint + Bearer auth; exports TimerDurableObject; GET /__heartbeat arms heartbeat; GET status exposes delivery error counts)
+├── mcp.ts      Streamable HTTP MCP server (unified timer tool group + heartbeat_set + status_list)
+├── store.ts    KV access (unified timer entries + heartbeat config)
+├── dispatch.ts EdgeOne delivery logic (postChat/fireCountdown/fireSchedule/advanceHeartbeat/armHeartbeatOnce; delivery-failure retries and error counting)
+├── cron.ts     5-field basic cron parsing (nextFire/cronPeriodMs)
+├── timer-do.ts Durable Object: fetch handles arm/cancel/heartbeat_arm, alarm() dispatches by type and POSTs /chat when due
+├── types.ts    data model (TimerEntry/HeartbeatConfig)
+└── env.ts      Env interface (TIMER_DO binding + MCP_AUTH_TOKEN + HEARTBEAT_ENABLED)
+wrangler.toml   KV + DO bindings + migration + environment variables (no cron)
 ```
+
+## License
+
+MIT

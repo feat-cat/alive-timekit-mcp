@@ -1,4 +1,4 @@
-# cf-mcp — CF-side scheduler center for alive.
+# alive-timekit-mcp — CF-side scheduler center for alive.
 #
 # Role:
 #   1. MCP server (Streamable HTTP) exposing tools for alive to read/write
@@ -11,7 +11,7 @@
 # No static Cron Trigger is needed anymore — DO alarms are event-driven and
 # cost nothing while idle. There is no per-minute scan and no idle CPU burn.
 
-name = "alive-mcp"
+name = "alive-timekit-mcp"
 main = "src/index.ts"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]

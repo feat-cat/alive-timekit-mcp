@@ -24,10 +24,10 @@
  *
  * EdgeOne URL / auth come from env vars (EDGEONE_BASE_URL, EDGEONE_AUTH_TOKEN).
  */
-import { getEntry, deleteEntry, putEntry, getHeartbeat, putHeartbeat } from './store'
-import type { TimerEntry } from './types'
-import type { Env } from './env'
-import { nextFire } from './cron'
+import { getEntry, deleteEntry, putEntry, getHeartbeat, putHeartbeat } from './store.ts'
+import type { TimerEntry } from './types.ts'
+import type { Env } from './env.ts'
+import { nextFire } from './cron.ts'
 
 /** Result of one alarm() fire (used by the DO for logging/tests). */
 export interface FireResult {
@@ -213,8 +213,12 @@ export async function fireCountdown(
  *
  * Ordering (S-3): the DO is re-armed BEFORE the KV dueAt advances, so a failed
  * rearm never leaves KV ahead of the alarm (which would silently stop the
- * schedule forever). On rearm failure the KV keeps the OLD dueAt and the error
- * is recorded — the next successful fire retries the cron advance.
+ * schedule forever). On rearm failure the entry is NOT abandoned: KV is moved
+ * to a short retry window (`now + DELIVERY_RETRY_MS`, keeping the OLD dueAt
+ * behind it) and the DO is re-armed again, matching the delivery-failure path
+ * below. If even that retry rearm fails the entry is deleted and the error is
+ * counted, so a schedule can never be left with a consumed alarm and no next
+ * wake-up.
  *
  * On a delivery failure the cron is NOT advanced: the schedule is re-armed at
  * `now + DELIVERY_RETRY_MS` so the fire is retried instead of skipped. After
@@ -266,9 +270,24 @@ export async function fireSchedule(
   try {
     await rearm(next)
   } catch {
-    // KV keeps the OLD dueAt; the alarm was not moved — no permanent fork.
+    // The DO rejected/missed the rearm — the alarm was consumed, so this is
+    // NOT a "KV keeps OLD dueAt and waits" state (that would silently stop the
+    // schedule forever). Recover like the delivery-failure path: park KV at a
+    // short retry window and re-arm once; if the retry rearm also fails, delete
+    // the entry so it stops consuming alarms without ever waking up, and record
+    // the delivery error (visible via GET status / deliveryErrorCount).
     result.errors += 1
-    return result
+    const retryDue = Date.now() + DELIVERY_RETRY_MS
+    await putEntry(env, { ...entry, dueAt: retryDue })
+    try {
+      await rearm(retryDue)
+      recordDeliveryError(id)
+      return result
+    } catch {
+      await deleteEntry(env, id)
+      recordDeliveryError(id)
+      return result
+    }
   }
   await putEntry(env, { ...entry, dueAt: next })
   return result
@@ -294,7 +313,10 @@ export async function advanceHeartbeat(env: Env): Promise<number | null> {
     return retryDue
   }
   recordDeliverySuccess('heartbeat')
-  const next = nextFire(cfg.cron, Date.now())
+  // Baseline is the PREVIOUS scheduled fire (`nextAt`), not the wall clock —
+  // identical to how fireSchedule advances from `entry.dueAt`. Using Date.now()
+  // here would let alarm latency creep the cadence forward or skip a fire.
+  const next = nextFire(cfg.cron, cfg.nextAt ?? Date.now())
   if (next === null) return null
   await putHeartbeat(env, { ...cfg, nextAt: next })
   return next
@@ -310,7 +332,7 @@ export function nextMinuteAligned(ms: number): number {
 
 /** List all unified timer entries (for a health/status endpoint). */
 export async function listAll(env: Env): Promise<TimerEntry[]> {
-  const { listEntries } = await import('./store')
+  const { listEntries } = await import('./store.ts')
   return listEntries(env)
 }
 
@@ -324,7 +346,7 @@ export async function armHeartbeatOnce(env: Env): Promise<boolean> {
   if (!cfg?.cron) return false
   const next = nextFire(cfg.cron, Date.now())
   if (next === null) return false
-  const { HEARTBEAT_DO_NAME } = await import('./timer-do')
+  const { HEARTBEAT_DO_NAME } = await import('./timer-do.ts')
   const stub = env.TIMER_DO.get(env.TIMER_DO.idFromName(HEARTBEAT_DO_NAME))
   const res = await stub.fetch('https://do/heartbeat', {
     method: 'POST',
